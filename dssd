@@ -1,0 +1,249 @@
+-- =================================================================
+-- SATCHEL AUTO-FAVORITE DASHBOARD (SPOOKY & GHOSTLY + MYTHIC/EXOTIC)
+-- Features: 
+-- 1. Auto Favorite (Lock) Spooky & Ghostly Modifiers + Mythic/Exotic [ON/OFF]
+-- 2. Exit Dashboard
+-- =================================================================
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+-- Mencari RemoteEvent secara aman
+local Remotes = ReplicatedStorage:WaitForChild("Remotes", 5)
+local InventoryRemotes = Remotes and Remotes:WaitForChild("Inventory", 5)
+local ToggleLockRemote = InventoryRemotes and InventoryRemotes:WaitForChild("ToggleLock", 5)
+
+-- Hapus UI lama jika pernah di-execute sebelumnya agar tidak menumpuk
+if PlayerGui:FindFirstChild("SatchelFavoriteGui") then
+    PlayerGui.SatchelFavoriteGui:Destroy()
+end
+
+-- ==========================================
+-- 1. PEMBUATAN DASHBOARD GUI
+-- ==========================================
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "SatchelFavoriteGui"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = PlayerGui
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.new(0, 320, 0, 190)
+frame.Position = UDim2.new(0, 50, 0, 50)
+frame.BackgroundColor3 = Color3.fromRGB(28, 28, 30)
+frame.BorderSizePixel = 0
+frame.Active = true
+frame.Draggable = true
+frame.Parent = screenGui
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 12)
+corner.Parent = frame
+
+-- Title
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, 0, 0, 35)
+title.BackgroundTransparency = 1
+title.TextColor3 = Color3.fromRGB(121, 226, 82) -- Hijau khas Ghostly/Spooky
+title.TextSize, title.Font = 12, Enum.Font.SourceSansBold
+title.Text = "⭐ Auto Favorite (Spooky/Ghostly + Mythic/Exotic)"
+title.Parent = frame
+
+-- Display Status
+local statusText = Instance.new("TextLabel")
+statusText.Size = UDim2.new(1, -20, 0, 45)
+statusText.Position = UDim2.new(0, 10, 0, 40)
+statusText.BackgroundColor3 = Color3.fromRGB(40, 40, 43)
+statusText.TextColor3 = Color3.fromRGB(255, 255, 255)
+statusText.TextSize = 12
+statusText.Font = Enum.Font.SourceSans
+statusText.TextWrapped = true
+statusText.Text = "Status: Memindai item Spooky & Ghostly..."
+statusText.Parent = frame
+
+local statusCorner = Instance.new("UICorner")
+statusCorner.CornerRadius = UDim.new(0, 6)
+statusCorner.Parent = statusText
+
+-- Tombol 1: ON / OFF Auto Favorite
+local btnToggle = Instance.new("TextButton")
+btnToggle.Size = UDim2.new(0, 145, 0, 35)
+btnToggle.Position = UDim2.new(0, 10, 0, 100)
+btnToggle.BackgroundColor3 = Color3.fromRGB(0, 170, 80) -- Hijau = ON
+btnToggle.TextColor3 = Color3.fromRGB(255, 255, 255)
+btnToggle.TextSize, btnToggle.Font = 12, Enum.Font.SourceSansBold
+btnToggle.Text = "Auto Favorite: ON"
+btnToggle.Parent = frame
+
+local btnCorner1 = Instance.new("UICorner")
+btnCorner1.CornerRadius = UDim.new(0, 6)
+btnCorner1.Parent = btnToggle
+
+-- Tombol 2: EXIT (Close UI)
+local btnExit = Instance.new("TextButton")
+btnExit.Size = UDim2.new(0, 145, 0, 35)
+btnExit.Position = UDim2.new(0, 165, 0, 100)
+btnExit.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+btnExit.TextColor3 = Color3.fromRGB(255, 255, 255)
+btnExit.TextSize, btnExit.Font = 13, Enum.Font.SourceSansBold
+btnExit.Text = "❌ Exit"
+btnExit.Parent = frame
+
+local btnCorner2 = Instance.new("UICorner")
+btnCorner2.CornerRadius = UDim.new(0, 6)
+btnCorner2.Parent = btnExit
+
+-- ==========================================
+-- 2. LOGIKA UTAMA AUTO FAVORITE
+-- ==========================================
+local isRunning = true
+
+-- Fungsi Cek Rarity (Mythic & Exotic)
+local function isValidRarity(tool)
+    if not tool or not tool:IsA("Tool") then return false end
+
+    local targetRarities = { ["mythic"] = true, ["exotic"] = true }
+
+    -- Check Attributes
+    local rarity = tool:GetAttribute("Rarity") or tool:GetAttribute("Tier") or tool:GetAttribute("Quality")
+    if rarity and targetRarities[tostring(rarity):lower()] then
+        return true
+    end
+
+    -- Check Child Values
+    local rarityVal = tool:FindFirstChild("Rarity") or tool:FindFirstChild("Tier")
+    if rarityVal and rarityVal:IsA("ValueBase") and targetRarities[tostring(rarityVal.Value):lower()] then
+        return true
+    end
+
+    -- Check Name
+    local toolName = tool.Name:lower()
+    if toolName:find("mythic") or toolName:find("exotic") then
+        return true
+    end
+
+    return false
+end
+
+-- Fungsi Cek Modifier Target (Spooky & Ghostly)
+local function hasTargetModifier(tool)
+    local targetModifiers = { ["spooky"] = true, ["ghostly"] = true }
+
+    -- 1. Check Attributes (Table / String)
+    local modifiersAttr = tool:GetAttribute("Modifiers")
+    if modifiersAttr then
+        if type(modifiersAttr) == "table" then
+            for _, modName in ipairs(modifiersAttr) do
+                if targetModifiers[tostring(modName):lower()] then return true end
+            end
+        elseif type(modifiersAttr) == "string" then
+            local str = modifiersAttr:lower()
+            if str:find("spooky") or str:find("ghostly") then return true end
+        end
+    end
+
+    -- 2. Check Individual Attributes
+    if tool:GetAttribute("Spooky") or tool:GetAttribute("Ghostly") then
+        return true
+    end
+
+    -- 3. Check Child Folders / Values
+    local modFolder = tool:FindFirstChild("Modifiers") or tool:FindFirstChild("Modifier")
+    if modFolder then
+        if modFolder:FindFirstChild("Spooky") or modFolder:FindFirstChild("Ghostly") then 
+            return true 
+        end
+        for _, child in ipairs(modFolder:GetChildren()) do
+            local childName = child.Name:lower()
+            if targetModifiers[childName] then return true end
+            if child:IsA("ValueBase") and targetModifiers[tostring(child.Value):lower()] then
+                return true
+            end
+        end
+    end
+
+    -- 4. Check Tool Name
+    local name = tool.Name:lower()
+    if name:find("spooky") or name:find("ghostly") then
+        return true
+    end
+
+    return false
+end
+
+-- Fungsi Utama Scan & Favorite
+local function scanAndFavoriteTarget()
+    if not isRunning then return end
+
+    local containers = {
+        LocalPlayer:FindFirstChild("Backpack"),
+        LocalPlayer:FindFirstChild("BackpackTwo"),
+        LocalPlayer.Character
+    }
+
+    local favoritedCount = 0
+
+    for _, container in ipairs(containers) do
+        if container then
+            for _, item in ipairs(container:GetChildren()) do
+                if item:IsA("Tool") and isValidRarity(item) and hasTargetModifier(item) then
+                    local isLocked = item:GetAttribute("Locked")
+                    
+                    -- Jika belum terkunci (Locked == false/nil), maka kunci (Favorite)
+                    if not isLocked then
+                        if ToggleLockRemote then
+                            ToggleLockRemote:FireServer(item)
+                            favoritedCount = favoritedCount + 1
+                            task.wait(0.1) -- Jeda anti spam
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if favoritedCount > 0 then
+        statusText.Text = "⭐ Berhasil mem-favorite " .. favoritedCount .. " item (Spooky/Ghostly)!"
+        statusText.TextColor3 = Color3.fromRGB(121, 226, 82)
+    else
+        statusText.Text = "Status: Memantau... (Tidak ada Spooky/Ghostly baru)"
+        statusText.TextColor3 = Color3.fromRGB(150, 200, 150)
+    end
+end
+
+-- ==========================================
+-- 3. BINDING TOMBOL & LOOPING
+-- ==========================================
+
+-- Loop pengecekan otomatis setiap 0.8 detik
+task.spawn(function()
+    while screenGui.Parent do
+        if isRunning then
+            scanAndFavoriteTarget()
+        end
+        task.wait(0.8)
+    end
+end)
+
+-- Tombol ON/OFF
+btnToggle.MouseButton1Click:Connect(function()
+    isRunning = not isRunning
+    if isRunning then
+        btnToggle.Text = "Auto Favorite: ON"
+        btnToggle.BackgroundColor3 = Color3.fromRGB(0, 170, 80)
+    else
+        btnToggle.Text = "Auto Favorite: OFF"
+        btnToggle.BackgroundColor3 = Color3.fromRGB(170, 0, 0)
+        statusText.Text = "Status: Auto Favorite Dimatikan (OFF)"
+        statusText.TextColor3 = Color3.fromRGB(150, 150, 150)
+    end
+end)
+
+-- Tombol EXIT
+btnExit.MouseButton1Click:Connect(function()
+    screenGui:Destroy()
+    print("[Satchel Utility] Panel Auto-Favorite ditutup.")
+end)
+
+print("[Satchel Utility] Auto Favorite (Spooky & Ghostly) Berhasil Dimuat!")
