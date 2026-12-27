@@ -40,7 +40,7 @@ local isTouchDevice = UserInputService.TouchEnabled and not UserInputService.Key
 local Config = {
 	ToggleKey = Enum.KeyCode.F6,         -- ON/OFF FISH
 	MachineToggleKey = Enum.KeyCode.F7,  -- ON/OFF ROD
-	HoldToggleKey = Enum.KeyCode.F8,     -- ON/OFF 90ms
+	HoldToggleKey = Enum.KeyCode.F8,     -- ON/OFF TAP 90ms
 	AntiAfkToggleKey = Enum.KeyCode.F9,  -- ON/OFF ANTI AFK
 	NoclipToggleKey = Enum.KeyCode.F10,  -- ON/OFF NOCLIP
 	Mode = "MINIGAME",                   -- "MINIGAME" | "DIRECT"
@@ -94,40 +94,16 @@ local function makeScreenGui(name, displayOrder)
 	return sg
 end
 
-local function attachDrag(frame, conns)
-	local dragging, dragInput, dragStart, startPos
-	table.insert(conns, frame.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = true
-			dragStart = input.Position
-			startPos = frame.Position
-			input.Changed:Connect(function()
-				if input.UserInputState == Enum.UserInputState.End then dragging = false end
-			end)
-		end
-	end))
-	table.insert(conns, frame.InputChanged:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-			dragInput = input
-		end
-	end))
-	table.insert(conns, UserInputService.InputChanged:Connect(function(input)
-		if dragging and input == dragInput then
-			local d = input.Position - dragStart
-			frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
-		end
-	end))
-end
-
 local conns = {}
 local alive = true
+local exiting = false
 
 local onBtnColor = Color3.fromRGB(46, 155, 88)     -- Hijau saat nyala
 local offBtnColor = Color3.fromRGB(178, 52, 60)    -- Merah saat mati
 local exitBaseColor = Color3.fromRGB(255, 255, 255)
 
 -- =========================================================
--- 1 GUI GABUNGAN (UnifiedAutoPanel - Mobile Touch Optimized)
+-- 1 GUI GABUNGAN (UnifiedAutoPanel - Mobile Touch Fixed)
 -- =========================================================
 local mainGui = makeScreenGui("UnifiedAutoPanel", 999999)
 local mainFrame = Instance.new("Frame")
@@ -138,6 +114,7 @@ mainFrame.Position = UDim2.new(0, 10, 0.08, 0)
 mainFrame.BackgroundColor3 = Color3.fromRGB(22, 23, 28)
 mainFrame.BorderSizePixel = 0
 mainFrame.Active = true
+mainFrame.ZIndex = 2
 mainFrame.Parent = mainGui
 Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 10)
 local mainStroke = Instance.new("UIStroke", mainFrame)
@@ -162,6 +139,8 @@ local bodyHolder = Instance.new("Frame")
 bodyHolder.Size = UDim2.new(1, 0, 1, -36)
 bodyHolder.Position = UDim2.fromOffset(0, 36)
 bodyHolder.BackgroundTransparency = 1
+bodyHolder.ClipsDescendants = false
+bodyHolder.ZIndex = 3
 bodyHolder.Parent = mainFrame
 
 local headerLbl = Instance.new("TextLabel")
@@ -173,6 +152,7 @@ headerLbl.TextSize = 11
 headerLbl.TextXAlignment = Enum.TextXAlignment.Left
 headerLbl.TextColor3 = Color3.fromRGB(215, 222, 238)
 headerLbl.Text = "UNIFIED PANEL • TOUCH"
+headerLbl.ZIndex = 5
 headerLbl.Parent = mainFrame
 
 local function makeBtn(parent, text, pos, size, color, textSize)
@@ -185,6 +165,10 @@ local function makeBtn(parent, text, pos, size, color, textSize)
 	b.TextSize = textSize or 12
 	b.TextColor3 = Color3.fromRGB(255, 255, 255)
 	b.Text = text
+	b.Active = true
+	b.AutoButtonColor = false
+	b.Selectable = false
+	b.ZIndex = 10
 	b.Parent = parent
 	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
 	return b
@@ -192,7 +176,30 @@ end
 
 local minimized = false
 local minBtn = makeBtn(mainFrame, "-", UDim2.new(1, -54, 0, 6), UDim2.fromOffset(44, 24), Color3.fromRGB(58, 66, 86), 14)
-attachDrag(mainFrame, conns)
+
+-- Drag hanya lewat header (tidak memblokir tombol di bodyHolder)
+local dragging, dragInput, dragStart, startPos
+table.insert(conns, headerLbl.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPos = mainFrame.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then dragging = false end
+		end)
+	end
+end))
+table.insert(conns, headerLbl.InputChanged:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+		dragInput = input
+	end
+end))
+table.insert(conns, UserInputService.InputChanged:Connect(function(input)
+	if dragging and input == dragInput then
+		local d = input.Position - dragStart
+		mainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+	end
+end))
 
 local function makeSection(y, height)
 	local box = Instance.new("Frame")
@@ -200,6 +207,7 @@ local function makeSection(y, height)
 	box.Position = UDim2.fromOffset(7, y)
 	box.BackgroundColor3 = Color3.fromRGB(30, 32, 39)
 	box.BorderSizePixel = 0
+	box.ZIndex = 4
 	box.Parent = bodyHolder
 	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 8)
 
@@ -211,6 +219,7 @@ local function makeSection(y, height)
 	title.TextSize = 11
 	title.TextXAlignment = Enum.TextXAlignment.Left
 	title.TextColor3 = Color3.fromRGB(235, 238, 245)
+	title.ZIndex = 5
 	title.Parent = box
 
 	local sub = Instance.new("TextLabel")
@@ -221,6 +230,7 @@ local function makeSection(y, height)
 	sub.TextSize = 9
 	sub.TextXAlignment = Enum.TextXAlignment.Left
 	sub.TextColor3 = Color3.fromRGB(165, 172, 190)
+	sub.ZIndex = 5
 	sub.Parent = box
 
 	return box, title, sub
@@ -242,7 +252,7 @@ rodTitle.Text = "AUTO ROD  •  OFF"
 rodSub.Text = "Step4 >= 0.99 | StopButton"
 local rodToggle = makeBtn(rodBox, "OFF", UDim2.fromOffset(7, 42), UDim2.new(1, -14, 0, 30), offBtnColor, 11)
 
--- Section 3: TAP 90ms (tanpa cursor mouse)
+-- Section 3: TAP 90ms
 local holdBox, holdTitle, holdSub = makeSection(238, 78)
 holdTitle.Text = "TAP 90ms  •  OFF"
 holdSub.Text = "Touch Only | Pos: AUTO | Cycles: 0"
@@ -265,6 +275,7 @@ local noclipToggle = makeBtn(noclipBox, "OFF", UDim2.fromOffset(7, 42), UDim2.ne
 -- Tombol EXIT rainbow
 local exitBtn = makeBtn(bodyHolder, "EXIT", UDim2.fromOffset(7, 490), UDim2.new(1, -14, 0, 34), exitBaseColor, 12)
 exitBtn.TextColor3 = Color3.fromRGB(16, 18, 24)
+exitBtn.ZIndex = 25
 local exitGrad = Instance.new("UIGradient")
 exitGrad.Color = ColorSequence.new({
 	ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 72, 72)),
@@ -286,7 +297,7 @@ task.spawn(function()
 	end
 end)
 
-table.insert(conns, minBtn.MouseButton1Click:Connect(function()
+table.insert(conns, minBtn.Activated:Connect(function()
 	minimized = not minimized
 	bodyHolder.Visible = not minimized
 	minBtn.Text = minimized and "+" or "-"
@@ -386,7 +397,7 @@ local function refreshFishCard()
 	if t ~= lastFishTitle then
 		lastFishTitle = t
 		fishTitle.Text = t
-		fishTitle.TextColor3 = running and Color3.fromRGB(115, 245, 155) or Color3.fromRGB(235, 238, 245)
+		fishTitle.TextColor3 = running and Color3.fromRGB(115, 245, 155) or Color3.fromRGB(255, 110, 110)
 	end
 	local s = string.format("CAP: %s  |  %s", capText, fishStatusText)
 	if s ~= lastFishSub then
@@ -494,7 +505,7 @@ local function refreshRodCard()
 	if t ~= lastRodTitle then
 		lastRodTitle = t
 		rodTitle.Text = t
-		rodTitle.TextColor3 = machineEnabled and Color3.fromRGB(115, 245, 155) or Color3.fromRGB(235, 238, 245)
+		rodTitle.TextColor3 = machineEnabled and Color3.fromRGB(115, 245, 155) or Color3.fromRGB(255, 110, 110)
 	end
 	rodToggle.Text = machineEnabled and "ON" or "OFF"
 	rodToggle.BackgroundColor3 = machineEnabled and onBtnColor or offBtnColor
@@ -529,7 +540,7 @@ local function refreshHoldCard()
 		lastHoldTitle = t
 		holdTitle.Text = t
 		holdTitle.TextColor3 = pickingPos and Color3.fromRGB(120, 195, 255)
-			or (hold90Running and Color3.fromRGB(115, 245, 155) or Color3.fromRGB(235, 238, 245))
+			or (hold90Running and Color3.fromRGB(115, 245, 155) or Color3.fromRGB(255, 110, 110))
 	end
 	local s = string.format("Touch | Pos: %d,%d | Cycles: %d", math.floor(x), math.floor(y), holdCycleCount)
 	if s ~= lastHoldSub then
@@ -547,7 +558,7 @@ local function refreshAfkCard()
 	if t ~= lastAfkTitle then
 		lastAfkTitle = t
 		afkTitle.Text = t
-		afkTitle.TextColor3 = enabled and Color3.fromRGB(115, 245, 155) or Color3.fromRGB(235, 238, 245)
+		afkTitle.TextColor3 = enabled and Color3.fromRGB(115, 245, 155) or Color3.fromRGB(255, 110, 110)
 	end
 	local s = string.format("Idled Block | Pings: %d", antiAfkPings)
 	if s ~= lastAfkSub then
@@ -565,7 +576,7 @@ local function refreshNoclipCard()
 	if t ~= lastNoclipTitle then
 		lastNoclipTitle = t
 		noclipTitle.Text = t
-		noclipTitle.TextColor3 = enabled and Color3.fromRGB(115, 245, 155) or Color3.fromRGB(235, 238, 245)
+		noclipTitle.TextColor3 = enabled and Color3.fromRGB(115, 245, 155) or Color3.fromRGB(255, 110, 110)
 	end
 	noclipToggle.Text = enabled and "ON" or "OFF"
 	noclipToggle.BackgroundColor3 = enabled and onBtnColor or offBtnColor
@@ -931,7 +942,7 @@ local function minigameStep(mySession)
 		if handleClick then
 			local bursts = math.max(Config.BurstTaps or 1, 1)
 			for _ = 1, bursts do
-				if session ~= mySession or not running then
+				if not alive or not running or session ~= mySession then
 					break
 				end
 				pcall(handleClick, MinigameSystem, SoundManager, GUIManager)
@@ -941,7 +952,7 @@ local function minigameStep(mySession)
 			RunService.Heartbeat:Wait()
 			return 0
 		end
-		return math.max(Config.TapInterval or 0.01, 0.01)
+		return math.max(Config.TapInterval or 0.02, 0.02)
 	end
 
 	if wasMinigameActive then
@@ -955,16 +966,23 @@ local function minigameStep(mySession)
 end
 
 setRunning = function(state)
-	running = state
+	running = state and true or false
 	session += 1
 
 	if Config.Mode == "MINIGAME" then
-		setGameAutoFish(state)
+		pcall(setGameAutoFish, running)
 	end
 
-	if not state then
+	if not running then
+		busy = false
 		wasMinigameActive = false
 		releaseScreenHold()
+		for k, co in pairs(waiters) do
+			waiters[k] = nil
+			if coroutine.status(co) == "suspended" then
+				pcall(task.spawn, co, nil)
+			end
+		end
 		fishStatusText = "IDLE"
 		refreshFishCard()
 		return
@@ -972,7 +990,7 @@ setRunning = function(state)
 
 	if Config.StopOnFull and capFull then
 		running = false
-		setGameAutoFish(false)
+		pcall(setGameAutoFish, false)
 		setStatus(string.format("FULL %d/%d", capCurrent or 0, capMax or 0))
 		return
 	end
@@ -981,7 +999,7 @@ setRunning = function(state)
 	wasMinigameActive = false
 	local mySession = session
 	task.spawn(function()
-		while alive and session == mySession do
+		while alive and running and session == mySession do
 			if busy or sellBusy then
 				task.wait(0.05)
 				continue
@@ -1001,6 +1019,10 @@ setRunning = function(state)
 			end
 			busy = false
 
+			if not alive or not running or session ~= mySession then
+				break
+			end
+
 			if not ok then
 				wasMinigameActive = false
 				releaseScreenHold()
@@ -1017,13 +1039,13 @@ setRunning = function(state)
 end
 
 setMachineEnabled = function(state)
-	machineEnabled = state
+	machineEnabled = state and true or false
 	refreshRodCard()
 end
 
 setHold90Running = function(state)
-	hold90Running = state
-	if state then
+	hold90Running = state and true or false
+	if hold90Running then
 		pickingPos = false
 	else
 		task.defer(touchUp)
@@ -1032,13 +1054,13 @@ setHold90Running = function(state)
 end
 
 setAntiAfkEnabled = function(state)
-	Config.AntiAfkEnabled = state
+	Config.AntiAfkEnabled = state and true or false
 	refreshAfkCard()
 end
 
 setNoclipEnabled = function(state)
-	Config.NoclipEnabled = state
-	if state then
+	Config.NoclipEnabled = state and true or false
+	if Config.NoclipEnabled then
 		applyCharacterNoclip()
 	else
 		restoreCharacterCollide()
@@ -1139,7 +1161,7 @@ if CatchResult then
 		if co then
 			waiters[a3] = nil
 			if coroutine.status(co) == "suspended" then
-				task.spawn(co, { result = a1, retryAfter = a5, interval = a6 })
+				pcall(task.spawn, co, { result = a1, retryAfter = a5, interval = a6 })
 			end
 		end
 
@@ -1195,55 +1217,65 @@ table.insert(conns, UserInputService.InputBegan:Connect(function(input, processe
 	end
 end))
 
-table.insert(conns, modeBtn.MouseButton1Click:Connect(function()
-	local wasRunning = running
-	if wasRunning then setRunning(false) end
+local function bindDebounced(btn, delaySec, fn)
+	local lastPress = -math.huge
+	local function handler()
+		if not alive or exiting then return end
+		local now = os.clock()
+		if (now - lastPress) < (delaySec or 0.12) then return end
+		lastPress = now
+		fn()
+	end
+	table.insert(conns, btn.Activated:Connect(handler))
+end
+
+bindDebounced(modeBtn, 0.15, function()
+	if running then setRunning(false) end
 	Config.Mode = (Config.Mode == "MINIGAME") and "DIRECT" or "MINIGAME"
 	modeBtn.Text = "MODE: " .. Config.Mode
 	refreshFishCard()
-end))
+end)
 
-table.insert(conns, autoSellBtn.MouseButton1Click:Connect(function()
+bindDebounced(autoSellBtn, 0.15, function()
 	Config.AutoSellEnabled = not Config.AutoSellEnabled
 	refreshAutoSellBtn()
-end))
+end)
 
-table.insert(conns, resetCapBtn.MouseButton1Click:Connect(resetCapLocal))
+bindDebounced(resetCapBtn, 0.15, resetCapLocal)
 
-table.insert(conns, sellNowBtn.MouseButton1Click:Connect(function()
+bindDebounced(sellNowBtn, 0.25, function()
 	task.spawn(function()
 		triggerSellAll("BTN")
 	end)
-end))
+end)
 
-table.insert(conns, fishToggle.MouseButton1Click:Connect(function()
+bindDebounced(fishToggle, 0.12, function()
 	setRunning(not running)
-end))
+end)
 
-table.insert(conns, rodToggle.MouseButton1Click:Connect(function()
+bindDebounced(rodToggle, 0.12, function()
 	setMachineEnabled(not machineEnabled)
-end))
+end)
 
-table.insert(conns, holdToggle.MouseButton1Click:Connect(function()
+bindDebounced(holdToggle, 0.12, function()
 	setHold90Running(not hold90Running)
-end))
+end)
 
-table.insert(conns, pickBtn.MouseButton1Click:Connect(function()
-	if not alive then return end
+bindDebounced(pickBtn, 0.15, function()
 	setHold90Running(false)
 	pickingPos = true
 	refreshHoldCard()
-end))
+end)
 
-table.insert(conns, afkToggle.MouseButton1Click:Connect(function()
+bindDebounced(afkToggle, 0.12, function()
 	setAntiAfkEnabled(not Config.AntiAfkEnabled)
-end))
+end)
 
-table.insert(conns, afkPingBtn.MouseButton1Click:Connect(sendAntiAfkPulse))
+bindDebounced(afkPingBtn, 0.25, sendAntiAfkPulse)
 
-table.insert(conns, noclipToggle.MouseButton1Click:Connect(function()
+bindDebounced(noclipToggle, 0.12, function()
 	setNoclipEnabled(not Config.NoclipEnabled)
-end))
+end)
 
 table.insert(conns, RunService.Heartbeat:Connect(function()
 	if not alive or not machineEnabled then return end
@@ -1277,35 +1309,65 @@ table.insert(conns, RunService.Heartbeat:Connect(function()
 	end
 end))
 
+local function safeDisconnect(conn)
+	if conn then
+		pcall(function()
+			if conn.Connected then conn:Disconnect() end
+		end)
+	end
+end
+
 local function stopAll()
+	if exiting then return end
+	exiting = true
 	alive = false
 	pickingPos = false
 	capWatchActive = false
 	Config.NoclipEnabled = false
-	restoreCharacterCollide()
-	if capTextConn then capTextConn:Disconnect() capTextConn = nil end
-	if capLabelAncConn then capLabelAncConn:Disconnect() capLabelAncConn = nil end
-	if capGuiChildConn then capGuiChildConn:Disconnect() capGuiChildConn = nil end
-	setHold90Running(false)
-	touchUp()
-	setMachineEnabled(false)
-	setRunning(false)
-	releaseScreenHold()
+	dragging = false
+
+	pcall(restoreCharacterCollide)
+
+	safeDisconnect(capTextConn); capTextConn = nil
+	safeDisconnect(capLabelAncConn); capLabelAncConn = nil
+	safeDisconnect(capGuiChildConn); capGuiChildConn = nil
+
+	pcall(setHold90Running, false)
+	pcall(touchUp)
+	pcall(setMachineEnabled, false)
+	pcall(setRunning, false)
+	pcall(releaseScreenHold)
+
 	for k, co in pairs(waiters) do
 		waiters[k] = nil
-		if coroutine.status(co) == "suspended" then task.spawn(co, nil) end
+		if co and coroutine.status(co) == "suspended" then
+			pcall(task.spawn, co, nil)
+		end
 	end
-	for _, c in ipairs(conns) do
-		if c.Connected then c:Disconnect() end
+
+	for i = #conns, 1, -1 do
+		safeDisconnect(conns[i])
+		conns[i] = nil
 	end
-	table.clear(conns)
+
+	for _, parent in ipairs({ guiParent, PlayerGui, CoreGui }) do
+		if parent then
+			pcall(function()
+				local g = parent:FindFirstChild("UnifiedAutoPanel")
+				if g then g:Destroy() end
+			end)
+		end
+	end
 	if mainGui then pcall(function() mainGui:Destroy() end) end
+
 	env.StopAutoCatch = nil
 	env.ResetFishCap = nil
 	env.NotifySellAll = nil
 end
 
-table.insert(conns, exitBtn.MouseButton1Click:Connect(stopAll))
+exitBtn.Activated:Connect(function()
+	task.spawn(stopAll)
+end)
 
 env.StopAutoCatch = stopAll
 refreshFishCard()
