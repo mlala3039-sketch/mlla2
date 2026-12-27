@@ -62,6 +62,7 @@ local Config = {
 	MachineFireCooldown = isTouchDevice and 0.16 or 0.12,
 	MachineBarThreshold = 0.99,
 	HoldStepDelay = 0.09,                -- 90ms per langkah (4 langkah = 360ms / siklus)
+	TopBarSafeY = 70,                    -- cegah titik jatuh ke bar atas
 
 	-- Auto Sell berdasarkan jumlah ikan
 	AutoSellEnabled = true,
@@ -126,7 +127,7 @@ local offBtnColor = Color3.fromRGB(178, 52, 60)    -- Merah saat mati
 local exitBaseColor = Color3.fromRGB(255, 255, 255)
 
 -- =========================================================
--- 1 GUI GABUNGAN (UnifiedAutoPanel - Mobile Optimized)
+-- 1 GUI GABUNGAN (UnifiedAutoPanel - Mobile Touch Optimized)
 -- =========================================================
 local mainGui = makeScreenGui("UnifiedAutoPanel", 999999)
 local mainFrame = Instance.new("Frame")
@@ -171,7 +172,7 @@ headerLbl.Font = Enum.Font.GothamBold
 headerLbl.TextSize = 11
 headerLbl.TextXAlignment = Enum.TextXAlignment.Left
 headerLbl.TextColor3 = Color3.fromRGB(215, 222, 238)
-headerLbl.Text = "UNIFIED PANEL • MOBILE"
+headerLbl.Text = "UNIFIED PANEL • TOUCH"
 headerLbl.Parent = mainFrame
 
 local function makeBtn(parent, text, pos, size, color, textSize)
@@ -241,10 +242,10 @@ rodTitle.Text = "AUTO ROD  •  OFF"
 rodSub.Text = "Step4 >= 0.99 | StopButton"
 local rodToggle = makeBtn(rodBox, "OFF", UDim2.fromOffset(7, 42), UDim2.new(1, -14, 0, 30), offBtnColor, 11)
 
--- Section 3: HOLD 90ms
+-- Section 3: TAP 90ms (tanpa cursor mouse)
 local holdBox, holdTitle, holdSub = makeSection(238, 78)
-holdTitle.Text = "HOLD 90ms  •  OFF"
-holdSub.Text = "90ms | Pos: CENTER | Cycles: 0"
+holdTitle.Text = "TAP 90ms  •  OFF"
+holdSub.Text = "Touch Only | Pos: AUTO | Cycles: 0"
 local holdToggle = makeBtn(holdBox, "OFF", UDim2.fromOffset(7, 42), UDim2.new(0.5, -9, 0, 30), offBtnColor, 11)
 local pickBtn = makeBtn(holdBox, "SET TITIK", UDim2.new(0.5, 2, 0, 42), UDim2.new(0.5, -9, 0, 30), Color3.fromRGB(58, 86, 145), 10)
 
@@ -351,7 +352,6 @@ local hold90Running = false
 local pickingPos = false
 local targetPos = nil
 local holdCycleCount = 0
-local hasMouseApi = (typeof(mouse1press) == "function") and (typeof(mouse1release) == "function")
 
 local antiAfkPings = 0
 local lastAfkPulse = os.clock()
@@ -500,29 +500,38 @@ local function refreshRodCard()
 	rodToggle.BackgroundColor3 = machineEnabled and onBtnColor or offBtnColor
 end
 
-local function getScreenPoint()
-	if targetPos then
-		return targetPos.X, targetPos.Y
-	end
+local function getTouchPoint()
 	local cam = workspace.CurrentCamera
+	local vw, vh = 1280, 720
 	if cam then
-		return cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5
+		vw, vh = cam.ViewportSize.X, cam.ViewportSize.Y
 	end
-	local m = UserInputService:GetMouseLocation()
-	return m.X, m.Y
+	if targetPos then
+		local clampedY = math.clamp(targetPos.Y, Config.TopBarSafeY, math.max(Config.TopBarSafeY + 10, vh - 20))
+		local clampedX = math.clamp(targetPos.X, 20, math.max(30, vw - 20))
+		return clampedX, clampedY
+	end
+	return vw * 0.55, vh * 0.65
+end
+
+local function isInsideMainFrame(pos)
+	local absPos = mainFrame.AbsolutePosition
+	local absSize = mainFrame.AbsoluteSize
+	return pos.X >= absPos.X and pos.X <= (absPos.X + absSize.X)
+		and pos.Y >= absPos.Y and pos.Y <= (absPos.Y + absSize.Y)
 end
 
 local function refreshHoldCard()
 	if not alive or not mainGui.Parent then return end
-	local x, y = getScreenPoint()
-	local t = pickingPos and "TAP 1X TITIK LAYAR..." or (hold90Running and "HOLD 90ms  •  ON" or "HOLD 90ms  •  OFF")
+	local x, y = getTouchPoint()
+	local t = pickingPos and "TAP 1X AREA GAME..." or (hold90Running and "TAP 90ms  •  ON" or "TAP 90ms  •  OFF")
 	if t ~= lastHoldTitle then
 		lastHoldTitle = t
 		holdTitle.Text = t
 		holdTitle.TextColor3 = pickingPos and Color3.fromRGB(120, 195, 255)
 			or (hold90Running and Color3.fromRGB(115, 245, 155) or Color3.fromRGB(235, 238, 245))
 	end
-	local s = string.format("90ms | Pos: %d,%d | Cycles: %d", math.floor(x), math.floor(y), holdCycleCount)
+	local s = string.format("Touch | Pos: %d,%d | Cycles: %d", math.floor(x), math.floor(y), holdCycleCount)
 	if s ~= lastHoldSub then
 		lastHoldSub = s
 		holdSub.Text = s
@@ -613,29 +622,37 @@ local function sendAntiAfkPulse()
 	refreshAfkCard()
 end
 
-local function hold90Down()
-	local x, y = getScreenPoint()
-	local ok = false
-	if VirtualInputManager then
-		ok = pcall(function()
-			VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 1)
+local activeTouchId = 9001
+
+local function touchDown()
+	local x, y = getTouchPoint()
+	local sentTouch = false
+	if VirtualInputManager and VirtualInputManager.SendTouchEvent then
+		sentTouch = pcall(function()
+			VirtualInputManager:SendTouchEvent(activeTouchId, Enum.UserInputState.Begin.Value, x, y)
 		end)
 	end
-	if not ok and hasMouseApi then
-		pcall(mouse1press)
+	if not sentTouch then
+		pcall(function()
+			if MinigameSystem and MinigameSystem.HandleClick then
+				MinigameSystem:HandleClick(MinigameSystem, SoundManager, GUIManager)
+			else
+				local char = LocalPlayer.Character
+				local tool = char and char:FindFirstChildOfClass("Tool")
+				if tool and tool.Activate then
+					tool:Activate()
+				end
+			end
+		end)
 	end
 end
 
-local function hold90Up()
-	local x, y = getScreenPoint()
-	local ok = false
-	if VirtualInputManager then
-		ok = pcall(function()
-			VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 1)
+local function touchUp()
+	local x, y = getTouchPoint()
+	if VirtualInputManager and VirtualInputManager.SendTouchEvent then
+		pcall(function()
+			VirtualInputManager:SendTouchEvent(activeTouchId, Enum.UserInputState.End.Value, x, y)
 		end)
-	end
-	if not ok and hasMouseApi then
-		pcall(mouse1release)
 	end
 end
 
@@ -772,11 +789,7 @@ local function releaseScreenHold()
 			PowerBarSystem:StopCharging()
 		end
 	end)
-	pcall(function()
-		if mouserelease then
-			mouserelease()
-		end
-	end)
+	touchUp()
 end
 
 local function holdScreenFor(duration, rod, mySession)
@@ -789,11 +802,7 @@ local function holdScreenFor(duration, rod, mySession)
 			PowerBarSystem:StartCharging(rod.Name)
 		end
 	end)
-	pcall(function()
-		if mouse1press then
-			mouse1press()
-		end
-	end)
+	touchDown()
 
 	local deadline = os.clock() + duration
 	while session == mySession and running and getRod() == rod and not isMinigameActive() do
@@ -1017,7 +1026,7 @@ setHold90Running = function(state)
 	if state then
 		pickingPos = false
 	else
-		task.defer(hold90Up)
+		task.defer(touchUp)
 	end
 	refreshHoldCard()
 end
@@ -1064,24 +1073,24 @@ end
 task.spawn(function()
 	while alive do
 		if hold90Running and not pickingPos then
-			hold90Down()
-			if not waitHoldStep() then hold90Up(); continue end
+			touchDown()
+			if not waitHoldStep() then touchUp(); continue end
 
-			hold90Up()
-			if not waitHoldStep() then hold90Up(); continue end
+			touchUp()
+			if not waitHoldStep() then touchUp(); continue end
 
-			hold90Down()
-			if not waitHoldStep() then hold90Up(); continue end
+			touchDown()
+			if not waitHoldStep() then touchUp(); continue end
 
-			hold90Up()
+			touchUp()
 			holdCycleCount += 1
 			refreshHoldCard()
-			if not waitHoldStep() then hold90Up(); continue end
+			if not waitHoldStep() then touchUp(); continue end
 		else
 			task.wait(0.08)
 		end
 	end
-	hold90Up()
+	touchUp()
 end)
 
 -- Anti-AFK listener & heartbeat
@@ -1100,7 +1109,7 @@ task.spawn(function()
 	end
 end)
 
--- Noclip loop & respawn restore (di-throttle ringan untuk HP)
+-- Noclip loop & respawn restore
 local lastNoclipStep = 0
 table.insert(conns, RunService.Stepped:Connect(function()
 	if not alive or not Config.NoclipEnabled then return end
@@ -1163,11 +1172,13 @@ end
 
 table.insert(conns, UserInputService.InputBegan:Connect(function(input, processed)
 	if not alive then return end
-	if pickingPos and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
-		local loc = UserInputService:GetMouseLocation()
-		targetPos = Vector2.new(loc.X, loc.Y)
-		pickingPos = false
-		refreshHoldCard()
+	if pickingPos and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1) then
+		local p = input.Position
+		if p.Y >= Config.TopBarSafeY and not isInsideMainFrame(p) then
+			targetPos = Vector2.new(p.X, p.Y)
+			pickingPos = false
+			refreshHoldCard()
+		end
 		return
 	end
 	if processed then return end
@@ -1276,7 +1287,7 @@ local function stopAll()
 	if capLabelAncConn then capLabelAncConn:Disconnect() capLabelAncConn = nil end
 	if capGuiChildConn then capGuiChildConn:Disconnect() capGuiChildConn = nil end
 	setHold90Running(false)
-	hold90Up()
+	touchUp()
 	setMachineEnabled(false)
 	setRunning(false)
 	releaseScreenHold()
