@@ -1,321 +1,1225 @@
--- MLLA2 Hub - Full Rayfield Loader
--- Target:
---   1. redfinger
---   2. remake resulusi
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local CollectionService = game:GetService("CollectionService")
+local RunService = game:GetService("RunService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local CoreGui = game:GetService("CoreGui")
 
-local URL_RAYFIELD = "https://sirius.menu/rayfield"
-local URL_REDFINGER = "https://raw.githubusercontent.com/mlala3039-sketch/mlla2/refs/heads/main/redfinger"
-local URL_REMAKE_RESULUSI = "https://raw.githubusercontent.com/mlala3039-sketch/mlla2/refs/heads/main/remake%20resulusi"
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+local env = getgenv and getgenv() or _G
 
-local State = {
-	LoadedFlags = {
-		Redfinger = false,
-		RemakeResulusi = false,
-	},
-	DelayBetweenLoads = 0.5,
-	AutoRunRedfinger = false,
-	AutoRunRemake = false,
-	PreventDuplicate = true,
+-- Cleanup GUI lama
+if env.StopAutoCatch then pcall(env.StopAutoCatch) end
+local function destroyIfExists(parent, name)
+	local obj = parent and parent:FindFirstChild(name)
+	if obj then pcall(function() obj:Destroy() end) end
+end
+local function getGuiParent()
+	local ok, res = pcall(function()
+		return gethui and gethui() or CoreGui
+	end)
+	if ok and res then return res end
+	return PlayerGui
+end
+local guiParent = getGuiParent()
+
+for _, name in ipairs({ "AutoCatchPanel", "MechineRodGuiPanel", "Hold90GuiPanel", "AutoMechineRodGUI", "HoldScreenGui", "UnifiedAutoPanel", "Rayfield" }) do
+	destroyIfExists(guiParent, name)
+	destroyIfExists(PlayerGui, name)
+	destroyIfExists(CoreGui, name)
+end
+
+local Config = {
+	ToggleKey = Enum.KeyCode.F6,         -- ON/OFF FISH
+	MachineToggleKey = Enum.KeyCode.F7,  -- ON/OFF ROD
+	HoldToggleKey = Enum.KeyCode.F8,     -- ON/OFF 90ms
+	AntiAfkToggleKey = Enum.KeyCode.F9,  -- ON/OFF ANTI AFK
+	NoclipToggleKey = Enum.KeyCode.F10,  -- ON/OFF NOCLIP
+	Mode = "MINIGAME",                   -- "MINIGAME" | "DIRECT"
+	HoldDuration = 1,
+	HoldCooldown = 1.2,
+	PostMinigameDelay = 0.01,
+	WaitPollInterval = 0.015,
+	CastDistance = 12,
+	BiteDelay = 0,
+	MinPause = 0.01,
+	TapInterval = 0,
+	BurstTaps = 6,
+	UseHeartbeatTap = true,
+	ResponseTimeout = 6,
+	MaxRetries = 3,
+	StopOnFull = true,
+	FullCooldown = 10,
+	SyncGameAutoFish = false,
+	MachineFireCooldown = 0.12,
+	MachineBarThreshold = 0.99,
+	HoldStepDelay = 0.09,                -- 90ms per langkah (4 langkah = 360ms / siklus)
+
+	-- Auto Sell berdasarkan jumlah ikan
+	AutoSellEnabled = true,
+	AutoSellThreshold = 4999,            -- jual otomatis saat capCurrent >= 4999
+	AutoSellRarity = "All",              -- "All" atau nama rarity di Inventory_SellAll
+	SellCooldown = 2.0,
+	UnequipFishBeforeSell = true,
+
+	-- Anti AFK
+	AntiAfkEnabled = true,
+	AntiAfkInterval = 300,               -- detik (5 menit) untuk pulse ringan opsional
+
+	-- Noclip
+	NoclipEnabled = false,
 }
 
-_G.MLLA2_CONFIG = _G.MLLA2_CONFIG or {
-	Source = "MLLA2Hub",
-	PotatoMode = false,
-	ResolutionPreset = "Default",
-}
+local conns = {}
+local alive = true
 
-local function httpFetch(url)
-	-- 1. Coba game:HttpGet
-	local okHttp, resHttp = pcall(function()
-		return game:HttpGet(url)
-	end)
-	if okHttp and type(resHttp) == "string" and #resHttp > 0 then
-		return true, resHttp, "HttpGet"
-	end
-
-	-- 2. Fallback executor request functions
-	local reqFn = (type(request) == "function" and request)
-		or (syn and type(syn.request) == "function" and syn.request)
-		or (http and type(http.request) == "function" and http.request)
-		or (type(http_request) == "function" and http_request)
-
-	if reqFn then
-		local okReq, resReq = pcall(function()
-			return reqFn({ Url = url, Method = "GET" })
-		end)
-		if okReq and type(resReq) == "table" then
-			local body = resReq.Body or resReq.body
-			local status = resReq.StatusCode or resReq.Status or 200
-			if type(body) == "string" and #body > 0 and tonumber(status) and tonumber(status) < 400 then
-				return true, body, "request"
-			end
-		end
-	end
-
-	return false, tostring(resHttp), "none"
-end
-
-local function safeCompile(url, label)
-	local okHttp, body, method = httpFetch(url)
-	if not okHttp then
-		warn(string.format("[MLLA2Hub][%s] Gagal fetch (%s): %s", label, method, tostring(body)))
-		return nil, "Gagal fetch URL"
-	end
-
-	local fn, loadErr = loadstring(body)
-	if not fn then
-		warn(string.format("[MLLA2Hub][%s] Gagal loadstring: %s", label, tostring(loadErr)))
-		return nil, "Gagal compile script"
-	end
-
-	return fn, method
-end
-
--- Load Rayfield UI
-local RayfieldFn, rfMethod = safeCompile(URL_RAYFIELD, "Rayfield")
-if not RayfieldFn then
-	warn("[MLLA2Hub] Rayfield UI gagal dimuat. Cek koneksi atau mirror URL.")
-	return
-end
-
-local okRf, Rayfield = pcall(RayfieldFn)
-if not okRf or not Rayfield then
-	warn("[MLLA2Hub] Gagal inisialisasi Rayfield: " .. tostring(Rayfield))
-	return
-end
-
-local function notify(title, content, duration)
-	pcall(function()
-		Rayfield:Notify({
-			Title = title,
-			Content = content,
-			Duration = duration or 4,
-		})
-	end)
-end
+-- =========================================================
+-- LOAD RAYFIELD UI ("meni mancing")
+-- =========================================================
+local Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
 
 local Window = Rayfield:CreateWindow({
-	Name = "MLLA2 Hub",
+	Name = "meni mancing",
 	Icon = 0,
-	LoadingTitle = "Loading MLLA2 Hub...",
-	LoadingSubtitle = "Rayfield UI (" .. tostring(rfMethod) .. ")",
+	LoadingTitle = "meni mancing",
+	LoadingSubtitle = "Auto Catch & Utility",
 	Theme = "Default",
 	DisableRayfieldPrompts = false,
 	DisableBuildWarnings = false,
 	ConfigurationSaving = {
-		Enabled = true,
-		FolderName = "MLLA2Hub",
-		FileName = "HubConfig",
+		Enabled = false,
+		FolderName = nil,
+		FileName = "MeniMancing",
 	},
 	Discord = {
 		Enabled = false,
+		Invite = "",
+		RememberJoins = false,
 	},
 	KeySystem = false,
 })
 
-local function runScript(key, url, label, forceRun)
-	if State.PreventDuplicate and State.LoadedFlags[key] and not forceRun then
-		notify(label, "Sudah dijalankan di sesi ini. Aktifkan Force Run / Reset flag jika ingin ulang.", 4)
+local MainTab = Window:CreateTab("Utama", 4483362458)
+
+MainTab:CreateSection("FISH [F6] & AUTO SELL")
+local fishStatusParagraph = MainTab:CreateParagraph({
+	Title = "FISH " .. Config.Mode .. " • OFF",
+	Content = "CAP: - / - | IDLE",
+})
+local fishToggle
+local modeDropdown
+local autoSellToggle
+local resetCapBtn
+local sellNowBtn
+
+MainTab:CreateSection("AUTO ROD [F7]")
+local rodStatusParagraph = MainTab:CreateParagraph({
+	Title = "AUTO ROD • OFF",
+	Content = "F7 | Step4 >= 0.99 | StopButton",
+})
+local rodToggle
+
+MainTab:CreateSection("HOLD 90ms [F8]")
+local holdStatusParagraph = MainTab:CreateParagraph({
+	Title = "HOLD 90ms • OFF",
+	Content = "90ms | Pos: CENTER | Cycles: 0",
+})
+local holdToggle
+local pickBtn
+
+MainTab:CreateSection("ANTI AFK [F9]")
+local afkStatusParagraph = MainTab:CreateParagraph({
+	Title = "ANTI AFK • ON",
+	Content = "F9 | Idled Block | Pings: 0",
+})
+local afkToggle
+local afkPingBtn
+
+MainTab:CreateSection("NOCLIP [F10]")
+local noclipStatusParagraph = MainTab:CreateParagraph({
+	Title = "NOCLIP • OFF",
+	Content = "F10 | Character CanCollide OFF",
+})
+local noclipToggle
+
+MainTab:CreateSection("SYSTEM")
+local exitBtn
+
+-- =========================================================
+-- SISTEM FISHING, CAP, AUTO SELL, ANTI AFK & NOCLIP
+-- =========================================================
+local lastFishTitle, lastFishSub, lastHoldTitle, lastHoldSub, lastRodTitle, lastAfkTitle, lastAfkSub, lastNoclipTitle = "", "", "", "", "", "", "", ""
+
+local FishingSystem = ReplicatedStorage:FindFirstChild("FishingSystem") or ReplicatedStorage:WaitForChild("FishingSystem", 5)
+local FishGiver = FishingSystem and FishingSystem:FindFirstChild("FishGiver")
+local CatchResult = FishingSystem and FishingSystem:FindFirstChild("CatchResult")
+local CastReplication = FishingSystem and FishingSystem:FindFirstChild("CastReplication")
+local CleanupCast = FishingSystem and FishingSystem:FindFirstChild("CleanupCast")
+
+local InventoryEvents = FishingSystem and FishingSystem:FindFirstChild("InventoryEvents")
+local Inventory_SellAll = InventoryEvents and InventoryEvents:FindFirstChild("Inventory_SellAll")
+local Inventory_UnequipAll = InventoryEvents and InventoryEvents:FindFirstChild("Inventory_UnequipAll")
+
+local PowerBarSystem, MinigameSystem, SoundManager, GUIManager
+if FishingSystem then
+	pcall(function()
+		local mods = FishingSystem:FindFirstChild("FishingModules")
+		if mods then
+			local pb = mods:FindFirstChild("PowerBarSystem")
+			local mg = mods:FindFirstChild("MinigameSystem")
+			local sm = mods:FindFirstChild("SoundManager")
+			local gm = mods:FindFirstChild("GUIManager")
+			if pb and pb:IsA("ModuleScript") then PowerBarSystem = require(pb) end
+			if mg and mg:IsA("ModuleScript") then MinigameSystem = require(mg) end
+			if sm and sm:IsA("ModuleScript") then SoundManager = require(sm) end
+			if gm and gm:IsA("ModuleScript") then GUIManager = require(gm) end
+		end
+	end)
+end
+
+local function setGameAutoFish(state)
+	if not Config.SyncGameAutoFish then return end
+	pcall(function()
+		local afk = ReplicatedStorage:FindFirstChild("AFKSession")
+		local report = afk and afk:FindFirstChild("ReportAutoFish")
+		if report then
+			report:FireServer(state)
+		end
+	end)
+	pcall(function()
+		if GUIManager and GUIManager.UpdateAutoButton then
+			GUIManager:UpdateAutoButton(state)
+		end
+	end)
+end
+
+local running, busy, session = false, false, 0
+local fishStatusText = "IDLE"
+local capText = "- / -"
+
+local machineEnabled = false
+local lastMachineFire = 0
+
+local hold90Running = false
+local pickingPos = false
+local targetPos = nil
+local holdCycleCount = 0
+local hasMouseApi = (typeof(mouse1press) == "function") and (typeof(mouse1release) == "function")
+
+local antiAfkPings = 0
+local lastAfkPulse = os.clock()
+
+local savedCollide = setmetatable({}, { __mode = "k" })
+
+local requestId = 100000
+local waiters = {}
+local lastHoldEnd = 0
+local isHolding = false
+local wasMinigameActive = false
+
+local capCurrent, capMax, capFull = nil, nil, false
+local lastFullAlert = -math.huge
+local sellBusy = false
+local lastSellTime = -math.huge
+
+local syncingUI = false
+local setRunning
+local setMachineEnabled
+local setHold90Running
+local setAntiAfkEnabled
+local setNoclipEnabled
+
+local function refreshAutoSellBtn()
+	if not alive or not autoSellToggle then return end
+	syncingUI = true
+	pcall(function() autoSellToggle:Set(Config.AutoSellEnabled) end)
+	syncingUI = false
+end
+
+local function refreshFishCard()
+	if not alive then return end
+	local t = string.format("FISH %s  •  %s", Config.Mode, running and "ON" or "OFF")
+	local s = string.format("CAP: %s  |  %s", capText, fishStatusText)
+	if t ~= lastFishTitle or s ~= lastFishSub then
+		lastFishTitle = t
+		lastFishSub = s
+		pcall(function()
+			fishStatusParagraph:Set({ Title = t, Content = s })
+		end)
+	end
+	if fishToggle then
+		syncingUI = true
+		pcall(function() fishToggle:Set(running) end)
+		syncingUI = false
+	end
+	refreshAutoSellBtn()
+end
+
+local function setStatus(txt)
+	fishStatusText = txt
+	refreshFishCard()
+end
+
+local function resetCapLocal()
+	capCurrent = 0
+	capFull = false
+	if capMax and capMax > 0 then
+		capText = string.format("0 / %d~", capMax)
+	else
+		capText = "0 / -~"
+	end
+	refreshFishCard()
+end
+
+local function syncBagLabelIfOpen(value)
+	pcall(function()
+		local invGui = PlayerGui:FindFirstChild("CustomInventoryGui")
+		local main = invGui and invGui:FindFirstChild("MainInventoryFrame")
+		local footer = main and main:FindFirstChild("Footer")
+		local box = footer and footer:FindFirstChild("CapacityBox")
+		local label = box and box:FindFirstChild("FishCountLabel")
+		if label and label:IsA("TextLabel") and capMax then
+			label.Text = string.format("%d / %d", value, capMax)
+		end
+	end)
+end
+
+local function triggerSellAll(reason)
+	if not alive or sellBusy then return false end
+	if (os.clock() - lastSellTime) < Config.SellCooldown then return false end
+	if not Inventory_SellAll then
+		setStatus("NO SELL REMOTE")
 		return false
 	end
 
-	local fn, info = safeCompile(url, label)
-	if not fn then
-		notify(label, "Gagal memuat script (" .. tostring(info) .. "). Cek console F9.", 5)
-		return false
-	end
+	sellBusy = true
+	lastSellTime = os.clock()
+	setStatus("SELLING...")
 
-	local okRun, runErr = pcall(fn)
-	if okRun then
-		State.LoadedFlags[key] = true
-		notify(label, "Berhasil dijalankan via " .. tostring(info) .. ".", 3)
+	local ok, r1, soldCount = pcall(function()
+		if Config.UnequipFishBeforeSell and Inventory_UnequipAll then
+			local char = LocalPlayer.Character
+			local tool = char and char:FindFirstChildOfClass("Tool")
+			if tool and tool:FindFirstChild("FishId") then
+				pcall(function() Inventory_UnequipAll:FireServer() end)
+				task.wait(0.15)
+			end
+		end
+		return Inventory_SellAll:InvokeServer(Config.AutoSellRarity)
+	end)
+
+	sellBusy = false
+
+	if ok then
+		if Config.AutoSellRarity == "All" then
+			resetCapLocal()
+			syncBagLabelIfOpen(0)
+		elseif type(soldCount) == "number" and soldCount > 0 and capCurrent then
+			capCurrent = math.max(0, capCurrent - soldCount)
+			capFull = capMax and (capCurrent >= capMax) or false
+			capText = capMax and string.format("%d / %d~", capCurrent, capMax) or tostring(capCurrent)
+			syncBagLabelIfOpen(capCurrent)
+			refreshFishCard()
+		end
+		setStatus(reason and ("SOLD (" .. reason .. ")") or "SOLD")
 		return true
 	else
-		warn(string.format("[MLLA2Hub][%s] Runtime error: %s", label, tostring(runErr)))
-		notify(label, "Error saat eksekusi (cek F9).", 5)
+		warn("[AutoSell] InvokeServer error:", r1)
+		setStatus("SELL ERR")
 		return false
 	end
 end
 
--- TAB 1: SCRIPTS
-local ScriptsTab = Window:CreateTab("Scripts", 4483362458)
-
-ScriptsTab:CreateSection("Main Loaders")
-
-ScriptsTab:CreateButton({
-	Name = "Run Redfinger",
-	Callback = function()
+local function checkAutoSellThreshold()
+	if not Config.AutoSellEnabled or sellBusy then return end
+	if type(capCurrent) == "number" and capCurrent >= Config.AutoSellThreshold then
 		task.spawn(function()
-			runScript("Redfinger", URL_REDFINGER, "Redfinger", false)
+			triggerSellAll(tostring(Config.AutoSellThreshold))
 		end)
-	end,
-})
-
-ScriptsTab:CreateButton({
-	Name = "Run Remake Resulusi",
-	Callback = function()
-		task.spawn(function()
-			runScript("RemakeResulusi", URL_REMAKE_RESULUSI, "Remake Resulusi", false)
-		end)
-	end,
-})
-
-ScriptsTab:CreateButton({
-	Name = "Run Keduanya (Berurutan)",
-	Callback = function()
-		task.spawn(function()
-			runScript("Redfinger", URL_REDFINGER, "Redfinger", false)
-			task.wait(State.DelayBetweenLoads)
-			runScript("RemakeResulusi", URL_REMAKE_RESULUSI, "Remake Resulusi", false)
-		end)
-	end,
-})
-
-ScriptsTab:CreateSection("Execution Options")
-
-ScriptsTab:CreateToggle({
-	Name = "Cegah Double Load (Per Sesi)",
-	CurrentValue = State.PreventDuplicate,
-	Flag = "PreventDuplicate",
-	Callback = function(Value)
-		State.PreventDuplicate = Value
-	end,
-})
-
-ScriptsTab:CreateSlider({
-	Name = "Jeda Antar Script (Detik)",
-	Range = { 0, 5 },
-	Increment = 0.25,
-	Suffix = "s",
-	CurrentValue = State.DelayBetweenLoads,
-	Flag = "DelayBetweenLoads",
-	Callback = function(Value)
-		State.DelayBetweenLoads = Value
-	end,
-})
-
-ScriptsTab:CreateButton({
-	Name = "Force Run Keduanya (Abaikan Cache Sesi)",
-	Callback = function()
-		task.spawn(function()
-			runScript("Redfinger", URL_REDFINGER, "Redfinger", true)
-			task.wait(State.DelayBetweenLoads)
-			runScript("RemakeResulusi", URL_REMAKE_RESULUSI, "Remake Resulusi", true)
-		end)
-	end,
-})
-
-ScriptsTab:CreateButton({
-	Name = "Reset Status Loaded Sesi Ini",
-	Callback = function()
-		State.LoadedFlags.Redfinger = false
-		State.LoadedFlags.RemakeResulusi = false
-		notify("MLLA2 Hub", "Status loaded direset.", 3)
-	end,
-})
-
--- TAB 2: PRESETS & AUTO-RUN
-local PresetTab = Window:CreateTab("Presets", 4483362458)
-
-PresetTab:CreateSection("Global Flags (_G.MLLA2_CONFIG)")
-
-PresetTab:CreateToggle({
-	Name = "Potato / Low Performance Flag",
-	CurrentValue = _G.MLLA2_CONFIG.PotatoMode,
-	Flag = "PotatoMode",
-	Callback = function(Value)
-		_G.MLLA2_CONFIG.PotatoMode = Value
-		notify("Config", "PotatoMode = " .. tostring(Value), 2)
-	end,
-})
-
-PresetTab:CreateDropdown({
-	Name = "Resolution Preset Flag",
-	Options = { "Default", "720p_Windowed", "Stretch_Low", "Custom" },
-	CurrentOption = { _G.MLLA2_CONFIG.ResolutionPreset },
-	MultipleOptions = false,
-	Flag = "ResolutionPreset",
-	Callback = function(Option)
-		local selected = type(Option) == "table" and Option[1] or Option
-		_G.MLLA2_CONFIG.ResolutionPreset = selected
-		notify("Config", "ResolutionPreset = " .. tostring(selected), 2)
-	end,
-})
-
-PresetTab:CreateSection("Auto-Run on Hub Start")
-
-PresetTab:CreateToggle({
-	Name = "Auto-Run Redfinger",
-	CurrentValue = State.AutoRunRedfinger,
-	Flag = "AutoRunRedfinger",
-	Callback = function(Value)
-		State.AutoRunRedfinger = Value
-	end,
-})
-
-PresetTab:CreateToggle({
-	Name = "Auto-Run Remake Resulusi",
-	CurrentValue = State.AutoRunRemake,
-	Flag = "AutoRunRemake",
-	Callback = function(Value)
-		State.AutoRunRemake = Value
-	end,
-})
-
--- TAB 3: UTILITIES
-local UtilTab = Window:CreateTab("Utilities", 4483362458)
-
-UtilTab:CreateSection("Diagnostics & Links")
-
-UtilTab:CreateButton({
-	Name = "Test Koneksi Raw URLs",
-	Callback = function()
-		task.spawn(function()
-			local ok1, _, m1 = httpFetch(URL_REDFINGER)
-			local ok2, _, m2 = httpFetch(URL_REMAKE_RESULUSI)
-			notify(
-				"HTTP Check",
-				string.format("Redfinger: %s (%s) | Remake: %s (%s)",
-					ok1 and "OK" or "FAIL", m1,
-					ok2 and "OK" or "FAIL", m2
-				),
-				6
-			)
-		end)
-	end,
-})
-
-UtilTab:CreateButton({
-	Name = "Copy Raw URLs ke Clipboard",
-	Callback = function()
-		local clipFn = setclipboard or toclipboard or (syn and syn.write_clipboard)
-		local text = URL_REDFINGER .. "\n" .. URL_REMAKE_RESULUSI
-		if type(clipFn) == "function" then
-			pcall(clipFn, text)
-			notify("Clipboard", "Raw URL berhasil disalin.", 3)
-		else
-			notify("Clipboard", "Executor tidak mendukung clipboard API.", 4)
-		end
-	end,
-})
-
-UtilTab:CreateButton({
-	Name = "Tutup / Destroy Rayfield UI",
-	Callback = function()
-		pcall(function()
-			Rayfield:Destroy()
-		end)
-	end,
-})
-
--- Eksekusi Auto-Run jika diaktifkan
-task.spawn(function()
-	task.wait(1)
-	if State.AutoRunRedfinger then
-		runScript("Redfinger", URL_REDFINGER, "Redfinger", false)
-		task.wait(State.DelayBetweenLoads)
 	end
-	if State.AutoRunRemake then
-		runScript("RemakeResulusi", URL_REMAKE_RESULUSI, "Remake Resulusi", false)
+end
+
+env.ResetFishCap = resetCapLocal
+env.NotifySellAll = function()
+	triggerSellAll("MANUAL")
+end
+
+local function refreshRodCard()
+	if not alive then return end
+	local t = machineEnabled and "AUTO ROD  •  ON" or "AUTO ROD  •  OFF"
+	if t ~= lastRodTitle then
+		lastRodTitle = t
+		pcall(function()
+			rodStatusParagraph:Set({ Title = t, Content = "F7 | Step4 >= 0.99 | StopButton" })
+		end)
+	end
+	if rodToggle then
+		syncingUI = true
+		pcall(function() rodToggle:Set(machineEnabled) end)
+		syncingUI = false
+	end
+end
+
+local function getScreenPoint()
+	if targetPos then
+		return targetPos.X, targetPos.Y
+	end
+	local cam = workspace.CurrentCamera
+	if cam then
+		return cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5
+	end
+	local m = UserInputService:GetMouseLocation()
+	return m.X, m.Y
+end
+
+local function refreshHoldCard()
+	if not alive then return end
+	local x, y = getScreenPoint()
+	local t = pickingPos and "KLIK 1X TITIK LAYAR..." or (hold90Running and "HOLD 90ms  •  ON" or "HOLD 90ms  •  OFF")
+	local s = string.format("90ms | Pos: %d,%d | Cycles: %d", math.floor(x), math.floor(y), holdCycleCount)
+	if t ~= lastHoldTitle or s ~= lastHoldSub then
+		lastHoldTitle = t
+		lastHoldSub = s
+		pcall(function()
+			holdStatusParagraph:Set({ Title = t, Content = s })
+		end)
+	end
+	if holdToggle then
+		syncingUI = true
+		pcall(function() holdToggle:Set(hold90Running) end)
+		syncingUI = false
+	end
+end
+
+local function refreshAfkCard()
+	if not alive then return end
+	local enabled = Config.AntiAfkEnabled
+	local t = enabled and "ANTI AFK  •  ON" or "ANTI AFK  •  OFF"
+	local s = string.format("F9 | Idled Block | Pings: %d", antiAfkPings)
+	if t ~= lastAfkTitle or s ~= lastAfkSub then
+		lastAfkTitle = t
+		lastAfkSub = s
+		pcall(function()
+			afkStatusParagraph:Set({ Title = t, Content = s })
+		end)
+	end
+	if afkToggle then
+		syncingUI = true
+		pcall(function() afkToggle:Set(enabled) end)
+		syncingUI = false
+	end
+end
+
+local function refreshNoclipCard()
+	if not alive then return end
+	local enabled = Config.NoclipEnabled
+	local t = enabled and "NOCLIP  •  ON" or "NOCLIP  •  OFF"
+	if t ~= lastNoclipTitle then
+		lastNoclipTitle = t
+		pcall(function()
+			noclipStatusParagraph:Set({ Title = t, Content = "F10 | Character CanCollide OFF" })
+		end)
+	end
+	if noclipToggle then
+		syncingUI = true
+		pcall(function() noclipToggle:Set(enabled) end)
+		syncingUI = false
+	end
+end
+
+-- Hubungkan kontrol Rayfield
+fishToggle = MainTab:CreateToggle({
+	Name = "FISH [F6]",
+	CurrentValue = false,
+	Flag = "FishToggle",
+	Callback = function(Value)
+		if syncingUI then return end
+		setRunning(Value)
+	end,
+})
+
+modeDropdown = MainTab:CreateDropdown({
+	Name = "MODE FISH",
+	Options = { "MINIGAME", "DIRECT" },
+	CurrentOption = { Config.Mode },
+	MultipleOptions = false,
+	Flag = "ModeDropdown",
+	Callback = function(CurrentOption)
+		local selected = type(CurrentOption) == "table" and CurrentOption[1] or CurrentOption
+		if not selected or selected == Config.Mode then return end
+		local wasRunning = running
+		if wasRunning then setRunning(false) end
+		Config.Mode = selected
+		refreshFishCard()
+	end,
+})
+
+autoSellToggle = MainTab:CreateToggle({
+	Name = "AUTO SELL @4999",
+	CurrentValue = Config.AutoSellEnabled,
+	Flag = "AutoSellToggle",
+	Callback = function(Value)
+		if syncingUI then return end
+		Config.AutoSellEnabled = Value
+		refreshAutoSellBtn()
+	end,
+})
+
+resetCapBtn = MainTab:CreateButton({
+	Name = "RESET CAP (0)",
+	Callback = function()
+		resetCapLocal()
+	end,
+})
+
+sellNowBtn = MainTab:CreateButton({
+	Name = "SELL ALL NOW",
+	Callback = function()
+		task.spawn(function()
+			triggerSellAll("BTN")
+		end)
+	end,
+})
+
+rodToggle = MainTab:CreateToggle({
+	Name = "AUTO ROD [F7]",
+	CurrentValue = false,
+	Flag = "RodToggle",
+	Callback = function(Value)
+		if syncingUI then return end
+		setMachineEnabled(Value)
+	end,
+})
+
+holdToggle = MainTab:CreateToggle({
+	Name = "HOLD 90ms [F8]",
+	CurrentValue = false,
+	Flag = "HoldToggle",
+	Callback = function(Value)
+		if syncingUI then return end
+		setHold90Running(Value)
+	end,
+})
+
+pickBtn = MainTab:CreateButton({
+	Name = "SET TITIK",
+	Callback = function()
+		if not alive then return end
+		setHold90Running(false)
+		pickingPos = true
+		refreshHoldCard()
+		Rayfield:Notify({
+			Title = "meni mancing",
+			Content = "Klik 1x di layar untuk menentukan titik HOLD 90ms.",
+			Duration = 3,
+		})
+	end,
+})
+
+afkToggle = MainTab:CreateToggle({
+	Name = "ANTI AFK [F9]",
+	CurrentValue = Config.AntiAfkEnabled,
+	Flag = "AfkToggle",
+	Callback = function(Value)
+		if syncingUI then return end
+		setAntiAfkEnabled(Value)
+	end,
+})
+
+afkPingBtn = MainTab:CreateButton({
+	Name = "PING NOW",
+	Callback = function()
+		sendAntiAfkPulse()
+	end,
+})
+
+noclipToggle = MainTab:CreateToggle({
+	Name = "NOCLIP [F10]",
+	CurrentValue = Config.NoclipEnabled,
+	Flag = "NoclipToggle",
+	Callback = function(Value)
+		if syncingUI then return end
+		setNoclipEnabled(Value)
+	end,
+})
+
+local function restoreCharacterCollide()
+	for part, prev in pairs(savedCollide) do
+		if part and part.Parent then
+			pcall(function()
+				part.CanCollide = prev
+			end)
+		end
+		savedCollide[part] = nil
+	end
+end
+
+local function applyCharacterNoclip()
+	local char = LocalPlayer.Character
+	if not char then return end
+	for _, desc in ipairs(char:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			if savedCollide[desc] == nil then
+				savedCollide[desc] = desc.CanCollide
+			end
+			if desc.CanCollide then
+				desc.CanCollide = false
+			end
+		end
+	end
+end
+
+local function sendAntiAfkPulse()
+	if not alive then return end
+	antiAfkPings += 1
+	lastAfkPulse = os.clock()
+
+	local okVu = pcall(function()
+		local vu = game:GetService("VirtualUser")
+		if vu then
+			vu:CaptureController()
+			vu:ClickButton2(Vector2.new(0, 0))
+		end
+	end)
+
+	if not okVu then
+		pcall(function()
+			local cam = workspace.CurrentCamera
+			if cam then
+				cam.CFrame = cam.CFrame * CFrame.Angles(0, math.rad(0.001), 0)
+			end
+		end)
+	end
+
+	refreshAfkCard()
+end
+
+local function hold90Down()
+	local x, y = getScreenPoint()
+	local ok = pcall(function()
+		VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 1)
+	end)
+	if not ok and hasMouseApi then
+		pcall(mouse1press)
+	end
+end
+
+local function hold90Up()
+	local x, y = getScreenPoint()
+	local ok = pcall(function()
+		VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 1)
+	end)
+	if not ok and hasMouseApi then
+		pcall(mouse1release)
+	end
+end
+
+local function parseCapText(text)
+	if type(text) ~= "string" then return nil, nil end
+	local cur, maxVal = text:gsub(",", ""):match("(%d+)%s*/%s*(%d+)")
+	cur, maxVal = tonumber(cur), tonumber(maxVal)
+	if not cur or not maxVal or maxVal <= 0 then return nil, nil end
+	return cur, maxVal
+end
+
+local function applyCapLabel(label)
+	if not label then
+		capCurrent, capMax, capFull = nil, nil, false
+		capText = "- / -"
+		refreshFishCard()
+		return
+	end
+
+	local cur, maxVal = parseCapText(label.Text)
+	if not cur then
+		capText = tostring(label.Text)
+		refreshFishCard()
+		return
+	end
+
+	capCurrent, capMax = cur, maxVal
+	capFull = cur >= maxVal
+	capText = string.format("%d / %d", cur, maxVal)
+	refreshFishCard()
+	checkAutoSellThreshold()
+
+	if capFull then
+		local now = os.clock()
+		if (now - lastFullAlert) >= Config.FullCooldown then
+			lastFullAlert = now
+			warn(string.format("[AutoCatch] Kapasitas Ikan penuh: %d / %d", cur, maxVal))
+		end
+		if Config.StopOnFull and running and setRunning then
+			setRunning(false)
+			setStatus(string.format("FULL %d/%d", cur, maxVal))
+		end
+	end
+end
+
+local capTextConn, capLabelAncConn, capGuiChildConn, capWatchActive = nil, nil, nil, true
+local cachedCapLabel = nil
+
+local function bindCapacityWatcher()
+	if not PlayerGui or not capWatchActive then return end
+
+	local function clearLabelHook()
+		if capTextConn then capTextConn:Disconnect() capTextConn = nil end
+		if capLabelAncConn then capLabelAncConn:Disconnect() capLabelAncConn = nil end
+		cachedCapLabel = nil
+	end
+
+	local function tryBindLabel(invGui)
+		if not capWatchActive or not invGui then return false end
+		local main = invGui:FindFirstChild("MainInventoryFrame")
+		local footer = main and main:FindFirstChild("Footer")
+		local box = footer and footer:FindFirstChild("CapacityBox")
+		local label = box and box:FindFirstChild("FishCountLabel")
+		if not (label and label:IsA("TextLabel")) then
+			return false
+		end
+
+		if label == cachedCapLabel then
+			applyCapLabel(label)
+			return true
+		end
+
+		clearLabelHook()
+		cachedCapLabel = label
+		applyCapLabel(label)
+
+		capTextConn = label:GetPropertyChangedSignal("Text"):Connect(function()
+			if not capWatchActive then return end
+			applyCapLabel(label)
+		end)
+
+		capLabelAncConn = label.AncestryChanged:Connect(function(_, parent)
+			if not capWatchActive then return end
+			if not parent then
+				clearLabelHook()
+				applyCapLabel(nil)
+			end
+		end)
+		return true
+	end
+
+	local invGui = PlayerGui:FindFirstChild("CustomInventoryGui")
+	if invGui then
+		tryBindLabel(invGui)
+	end
+
+	if capGuiChildConn then capGuiChildConn:Disconnect() capGuiChildConn = nil end
+	capGuiChildConn = PlayerGui.ChildAdded:Connect(function(child)
+		if not capWatchActive then return end
+		if child.Name == "CustomInventoryGui" then
+			task.defer(function()
+				if capWatchActive then
+					tryBindLabel(child)
+				end
+			end)
+		end
+	end)
+end
+bindCapacityWatcher()
+
+local function getRod()
+	local char = LocalPlayer.Character
+	if not char then return nil end
+	for _, child in ipairs(char:GetChildren()) do
+		if child:IsA("Tool") and (CollectionService:HasTag(child, "Rod") or child:FindFirstChild("Part")) then
+			return child
+		end
+	end
+	return nil
+end
+
+local function isMinigameActive()
+	if not (MinigameSystem and MinigameSystem.IsActive) then
+		return false
+	end
+	local ok, active = pcall(MinigameSystem.IsActive, MinigameSystem)
+	return ok and active or false
+end
+
+local function releaseScreenHold()
+	isHolding = false
+	pcall(function()
+		if PowerBarSystem and PowerBarSystem.StopCharging then
+			PowerBarSystem:StopCharging()
+		end
+	end)
+	pcall(function()
+		if mouserelease then
+			mouserelease()
+		end
+	end)
+end
+
+local function holdScreenFor(duration, rod, mySession)
+	if Config.Mode ~= "DIRECT" then return end
+	if isHolding then return end
+	isHolding = true
+
+	pcall(function()
+		if PowerBarSystem and PowerBarSystem.StartCharging then
+			PowerBarSystem:StartCharging(rod.Name)
+		end
+	end)
+	pcall(function()
+		if mouse1press then
+			mouse1press()
+		end
+	end)
+
+	local deadline = os.clock() + duration
+	while session == mySession and running and getRod() == rod and not isMinigameActive() do
+		local remain = math.max(deadline - os.clock(), 0)
+		setStatus(string.format("HOLD %.1fs", remain))
+		if remain <= 0 then
+			break
+		end
+		task.wait(0.05)
+	end
+
+	releaseScreenHold()
+	lastHoldEnd = os.clock()
+end
+
+local function findWater()
+	local char = LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not root or not hum or hum.Health <= 0 then return nil end
+
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { char }
+	params.IgnoreWater = false
+
+	local origin = root.Position + root.CFrame.LookVector * Config.CastDistance + Vector3.new(0, 15, 0)
+	local hit = workspace:Raycast(origin, Vector3.new(0, -120, 0), params)
+	if hit and (hit.Material == Enum.Material.Water or string.find(string.lower(hit.Instance.Name), "water", 1, true)) then
+		return hit.Position + Vector3.new(0, 0.15, 0), root
+	end
+	return nil, root
+end
+
+local function waitReplyFor(reqId, mySession)
+	local co = coroutine.running()
+	waiters[reqId] = co
+	local timedOut = false
+	local timer = task.delay(Config.ResponseTimeout, function()
+		if waiters[reqId] == co then
+			waiters[reqId] = nil
+			timedOut = true
+			if coroutine.status(co) == "suspended" then
+				task.spawn(co, nil)
+			end
+		end
+	end)
+	local resp = coroutine.yield()
+	task.cancel(timer)
+	if session ~= mySession then return nil end
+	return timedOut and nil or resp
+end
+
+local function directCatchOnce(mySession)
+	if not (FishGiver and CastReplication and CleanupCast) then
+		setStatus("REMOTE MISSING")
+		return 1
+	end
+
+	local rod = getRod()
+	if not rod then
+		setStatus("NO ROD")
+		return 0.4
+	end
+
+	local pos, root = findWater()
+	if not pos or not root then
+		setStatus("NO WATER")
+		return 0.4
+	end
+
+	holdScreenFor(Config.HoldDuration, rod, mySession)
+	if session ~= mySession or not running then return Config.MinPause end
+
+	setStatus("DIRECT CAST")
+	local start = root.Position + root.CFrame.LookVector * 2.5 + Vector3.new(0, 2, 0)
+	CastReplication:FireServer(start, pos - start, rod.Name, 100)
+	if Config.BiteDelay > 0 then task.wait(Config.BiteDelay) end
+
+	local pause = Config.MinPause
+	for _ = 1, Config.MaxRetries do
+		if session ~= mySession or getRod() ~= rod then break end
+		requestId += 1
+		local reqId = requestId
+		FishGiver:FireServer({ hookPosition = pos, powerPercent = 1, requestId = reqId })
+		setStatus("WAIT #" .. reqId)
+
+		local resp = waitReplyFor(reqId, mySession)
+		if not resp then
+			setStatus("TIMEOUT")
+			break
+		end
+
+		if resp.result == nil and type(resp.retryAfter) == "number" then
+			setStatus(string.format("RETRY %.1fs", resp.retryAfter))
+			task.wait(math.clamp(resp.retryAfter, 0, 60) + 0.05)
+		else
+			if resp.result == nil then
+				setStatus("REJECTED")
+			else
+				setStatus("CAUGHT")
+				if type(resp.interval) == "number" and resp.interval >= 0 then
+					pause = math.max(resp.interval, Config.MinPause)
+				end
+			end
+			break
+		end
+	end
+
+	CleanupCast:FireServer()
+	return pause
+end
+
+local function minigameStep(mySession)
+	local rod = getRod()
+	if not rod then
+		wasMinigameActive = false
+		setStatus("NO ROD")
+		return 0.15
+	end
+
+	local active = isMinigameActive()
+	if active then
+		wasMinigameActive = true
+		setStatus("MINIGAME MAX")
+		local handleClick = MinigameSystem and MinigameSystem.HandleClick
+		if handleClick then
+			local bursts = math.max(Config.BurstTaps or 1, 1)
+			for _ = 1, bursts do
+				if session ~= mySession or not running then
+					break
+				end
+				pcall(handleClick, MinigameSystem, SoundManager, GUIManager)
+			end
+		end
+		if Config.UseHeartbeatTap and (Config.TapInterval or 0) <= 0 then
+			RunService.Heartbeat:Wait()
+			return 0
+		end
+		return math.max(Config.TapInterval or 0, 0)
+	end
+
+	if wasMinigameActive then
+		wasMinigameActive = false
+		setStatus("LOOP NEXT")
+		return Config.PostMinigameDelay
+	end
+
+	setStatus("MINIGAME WAIT")
+	return Config.WaitPollInterval
+end
+
+setRunning = function(state)
+	running = state
+	session += 1
+
+	if Config.Mode == "MINIGAME" then
+		setGameAutoFish(state)
+	end
+
+	if not state then
+		wasMinigameActive = false
+		releaseScreenHold()
+		fishStatusText = "IDLE"
+		refreshFishCard()
+		return
+	end
+
+	if Config.StopOnFull and capFull then
+		running = false
+		setGameAutoFish(false)
+		setStatus(string.format("FULL %d/%d", capCurrent or 0, capMax or 0))
+		return
+	end
+
+	refreshFishCard()
+	wasMinigameActive = false
+	local mySession = session
+	task.spawn(function()
+		while alive and session == mySession do
+			if busy or sellBusy then
+				RunService.Heartbeat:Wait()
+				continue
+			end
+
+			if Config.StopOnFull and capFull then
+				setRunning(false)
+				break
+			end
+
+			busy = true
+			local ok, res
+			if Config.Mode == "MINIGAME" then
+				ok, res = pcall(minigameStep, mySession)
+			else
+				ok, res = pcall(directCatchOnce, mySession)
+			end
+			busy = false
+
+			if not ok then
+				wasMinigameActive = false
+				releaseScreenHold()
+				setStatus("ERR")
+				warn("[AutoCatch]", res)
+				task.wait(0.2)
+			elseif (res or 0) <= 0 then
+				RunService.Heartbeat:Wait()
+			else
+				task.wait(res)
+			end
+		end
+	end)
+end
+
+setMachineEnabled = function(state)
+	machineEnabled = state
+	refreshRodCard()
+end
+
+setHold90Running = function(state)
+	hold90Running = state
+	if state then
+		pickingPos = false
+	else
+		task.defer(hold90Up)
+	end
+	refreshHoldCard()
+end
+
+setAntiAfkEnabled = function(state)
+	Config.AntiAfkEnabled = state
+	refreshAfkCard()
+end
+
+setNoclipEnabled = function(state)
+	Config.NoclipEnabled = state
+	if state then
+		applyCharacterNoclip()
+	else
+		restoreCharacterCollide()
+	end
+	refreshNoclipCard()
+end
+
+local function triggerStop(stopBtn)
+	if not stopBtn then return end
+	if typeof(firesignal) == "function" then
+		local ok = pcall(function()
+			firesignal(stopBtn.Activated)
+		end)
+		if ok then return end
+	end
+	local ok, vim = pcall(function()
+		return game:GetService("VirtualInputManager")
+	end)
+	if ok and vim then
+		vim:SendKeyEvent(true, Enum.KeyCode.Space, false, game)
+		vim:SendKeyEvent(false, Enum.KeyCode.Space, false, game)
+	end
+end
+
+local function waitHoldStep()
+	local elapsed = 0
+	while alive and hold90Running and not pickingPos and elapsed < Config.HoldStepDelay do
+		elapsed += task.wait(math.min(0.02, Config.HoldStepDelay - elapsed))
+	end
+	return alive and hold90Running and not pickingPos
+end
+
+task.spawn(function()
+	while alive do
+		if hold90Running and not pickingPos then
+			hold90Down()
+			if not waitHoldStep() then hold90Up(); continue end
+
+			hold90Up()
+			if not waitHoldStep() then hold90Up(); continue end
+
+			hold90Down()
+			if not waitHoldStep() then hold90Up(); continue end
+
+			hold90Up()
+			holdCycleCount += 1
+			refreshHoldCard()
+			if not waitHoldStep() then hold90Up(); continue end
+		else
+			task.wait(0.05)
+		end
+	end
+	hold90Up()
+end)
+
+-- Anti-AFK listener & heartbeat
+table.insert(conns, LocalPlayer.Idled:Connect(function()
+	if not alive or not Config.AntiAfkEnabled then return end
+	sendAntiAfkPulse()
+end))
+
+task.spawn(function()
+	while alive do
+		task.wait(5)
+		if not alive then break end
+		if Config.AntiAfkEnabled and (os.clock() - lastAfkPulse) >= Config.AntiAfkInterval then
+			sendAntiAfkPulse()
+		end
 	end
 end)
+
+-- Noclip loop & respawn restore
+table.insert(conns, RunService.Stepped:Connect(function()
+	if not alive or not Config.NoclipEnabled then return end
+	applyCharacterNoclip()
+end))
+
+table.insert(conns, LocalPlayer.CharacterAdded:Connect(function()
+	table.clear(savedCollide)
+	if alive and Config.NoclipEnabled then
+		task.defer(applyCharacterNoclip)
+	end
+end))
+
+if CatchResult then
+	table.insert(conns, CatchResult.OnClientEvent:Connect(function(a1, a2, a3, a4, a5, a6)
+		local co = waiters[a3]
+		if co then
+			waiters[a3] = nil
+			if coroutine.status(co) == "suspended" then
+				task.spawn(co, { result = a1, retryAfter = a5, interval = a6 })
+			end
+		end
+
+		if a1 ~= nil then
+			capCurrent = (capCurrent or 0) + 1
+			if capMax and capMax > 0 then
+				capCurrent = math.min(capCurrent, capMax)
+				capFull = capCurrent >= capMax
+				capText = string.format("%d / %d~", capCurrent, capMax)
+			else
+				capText = string.format("%d / -~", capCurrent)
+			end
+			refreshFishCard()
+			checkAutoSellThreshold()
+
+			if capFull then
+				local now = os.clock()
+				if (now - lastFullAlert) >= Config.FullCooldown then
+					lastFullAlert = now
+					warn(string.format("[AutoCatch] Kapasitas Ikan penuh (est): %d / %d", capCurrent, capMax or 0))
+				end
+				if Config.StopOnFull and running and setRunning then
+					setRunning(false)
+					setStatus(string.format("FULL %d/%d", capCurrent, capMax or 0))
+				end
+			end
+		end
+	end))
+end
+
+table.insert(conns, UserInputService.InputBegan:Connect(function(input, processed)
+	if not alive then return end
+	if pickingPos and input.UserInputType == Enum.UserInputType.MouseButton1 then
+		local loc = UserInputService:GetMouseLocation()
+		targetPos = Vector2.new(loc.X, loc.Y)
+		pickingPos = false
+		refreshHoldCard()
+		return
+	end
+	if processed then return end
+	if input.KeyCode == Config.ToggleKey then
+		setRunning(not running)
+	elseif input.KeyCode == Config.MachineToggleKey then
+		setMachineEnabled(not machineEnabled)
+	elseif input.KeyCode == Config.HoldToggleKey then
+		setHold90Running(not hold90Running)
+	elseif input.KeyCode == Config.AntiAfkToggleKey then
+		setAntiAfkEnabled(not Config.AntiAfkEnabled)
+	elseif input.KeyCode == Config.NoclipToggleKey then
+		setNoclipEnabled(not Config.NoclipEnabled)
+	end
+end))
+
+table.insert(conns, RunService.Heartbeat:Connect(function()
+	if not alive or not machineEnabled then return end
+	if os.clock() - lastMachineFire < Config.MachineFireCooldown then return end
+
+	local mGui = PlayerGui:FindFirstChild("MechineRodGui")
+	local main = mGui and mGui:FindFirstChild("Main")
+	local step4 = main and main:FindFirstChild("Step4")
+	if not (main and main.Visible and step4 and step4.Visible) then return end
+
+	local bars = {
+		{ horiz = true,  obj = step4:FindFirstChild("BarATAS") },
+		{ horiz = false, obj = step4:FindFirstChild("BarKANAN") },
+		{ horiz = true,  obj = step4:FindFirstChild("BarBAWAH") },
+		{ horiz = false, obj = step4:FindFirstChild("BarKIRI") },
+	}
+	local stopBtn = step4:FindFirstChild("StopButton")
+
+	for _, info in ipairs(bars) do
+		local bar = info.obj
+		local fill = bar and bar:FindFirstChild("Fill")
+		local grade = bar and bar:FindFirstChild("Grade")
+		if fill and (not grade or grade.Text == "") then
+			local scale = info.horiz and fill.Size.X.Scale or fill.Size.Y.Scale
+			if scale >= Config.MachineBarThreshold then
+				lastMachineFire = os.clock()
+				triggerStop(stopBtn)
+				break
+			end
+		end
+	end
+end))
+
+local function stopAll()
+	alive = false
+	pickingPos = false
+	capWatchActive = false
+	Config.NoclipEnabled = false
+	restoreCharacterCollide()
+	if capTextConn then capTextConn:Disconnect() capTextConn = nil end
+	if capLabelAncConn then capLabelAncConn:Disconnect() capLabelAncConn = nil end
+	if capGuiChildConn then capGuiChildConn:Disconnect() capGuiChildConn = nil end
+	setHold90Running(false)
+	hold90Up()
+	setMachineEnabled(false)
+	setRunning(false)
+	releaseScreenHold()
+	for k, co in pairs(waiters) do
+		waiters[k] = nil
+		if coroutine.status(co) == "suspended" then task.spawn(co, nil) end
+	end
+	for _, c in ipairs(conns) do
+		if c.Connected then c:Disconnect() end
+	end
+	table.clear(conns)
+	pcall(function() Rayfield:Destroy() end)
+	env.StopAutoCatch = nil
+	env.ResetFishCap = nil
+	env.NotifySellAll = nil
+end
+
+exitBtn = MainTab:CreateButton({
+	Name = "EXIT",
+	Callback = stopAll,
+})
+
+env.StopAutoCatch = stopAll
+refreshFishCard()
+refreshRodCard()
+refreshHoldCard()
+refreshAfkCard()
+refreshNoclipCard()
